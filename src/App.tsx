@@ -1,13 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import Options from './components/Options';
-import regionData from './data/indonesia_regions.json';
 import Navbar from './layouts/Navbar';
 import Sidebar from './layouts/Sidebar';
 import type { RegionData, SelectedRegions } from './types';
-
-const data = regionData as RegionData;
 
 const STORAGE_KEY = 'indonesia_region_selection';
 
@@ -16,22 +13,9 @@ const createSlug = (name: string): string => {
   return name
     .toLowerCase()
     .replace(/\s+/g, '-')
-    .replace(/[^\w\-]+/g, '')
-    .replace(/\-\-+/g, '-')
+    .replace(/[^\w-]+/g, '')
+    .replace(/--+/g, '-')
     .trim();
-};
-
-// Helper function to find region by slug
-const findProvinceBySlug = (slug: string) => {
-  return data.provinces.find((p) => createSlug(p.name) === slug) || null;
-};
-
-const findRegencyBySlug = (slug: string) => {
-  return data.regencies.find((r) => createSlug(r.name) === slug) || null;
-};
-
-const findDistrictBySlug = (slug: string) => {
-  return data.districts.find((d) => createSlug(d.name) === slug) || null;
 };
 
 export default function App() {
@@ -41,6 +25,56 @@ export default function App() {
     district?: string;
   }>();
   const navigate = useNavigate();
+
+  // State for fetched data
+  const [data, setData] = useState<RegionData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Fetch data on mount
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const response = await fetch('/data/indonesia_regions.json');
+        if (!response.ok) {
+          throw new Error('Failed to fetch data');
+        }
+        const jsonData = await response.json();
+        setData(jsonData);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'An error occurred');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, []);
+
+  // Helper function to find region by slug
+  const findProvinceBySlug = useMemo(
+    () => (slug: string) => {
+      if (!data) return null;
+      return data.provinces.find((p) => createSlug(p.name) === slug) || null;
+    },
+    [data]
+  );
+
+  const findRegencyBySlug = useMemo(
+    () => (slug: string) => {
+      if (!data) return null;
+      return data.regencies.find((r) => createSlug(r.name) === slug) || null;
+    },
+    [data]
+  );
+
+  const findDistrictBySlug = useMemo(
+    () => (slug: string) => {
+      if (!data) return null;
+      return data.districts.find((d) => createSlug(d.name) === slug) || null;
+    },
+    [data]
+  );
 
   // Derive state from URL params (slugs)
   const selectedProvinceSlug = params.province || '';
@@ -60,6 +94,8 @@ export default function App() {
 
   // On mount, if no params but localStorage has data, navigate to that URL
   useEffect(() => {
+    if (!data) return; // Wait for data to load
+
     const hasParams = params.province || params.regency || params.district;
     if (!hasParams) {
       const stored = localStorage.getItem(STORAGE_KEY);
@@ -81,7 +117,7 @@ export default function App() {
         }
       }
     }
-  }, []);
+  }, [data, navigate, params.district, params.province, params.regency]);
 
   // Persist to localStorage whenever URL params change
   useEffect(() => {
@@ -95,17 +131,17 @@ export default function App() {
 
   // Filter regencies based on selected province
   const filteredRegencies = useMemo(() => {
-    if (!selectedProvinceObj) return [];
+    if (!selectedProvinceObj || !data) return [];
     return data.regencies.filter(
       (r) => r.province_id === selectedProvinceObj.id
     );
-  }, [selectedProvinceObj]);
+  }, [selectedProvinceObj, data]);
 
   // Filter districts based on selected regency
   const filteredDistricts = useMemo(() => {
-    if (!selectedRegencyObj) return [];
+    if (!selectedRegencyObj || !data) return [];
     return data.districts.filter((d) => d.regency_id === selectedRegencyObj.id);
-  }, [selectedRegencyObj]);
+  }, [selectedRegencyObj, data]);
 
   // Get selected region objects
   const selectedRegions: SelectedRegions = useMemo(() => {
@@ -126,6 +162,7 @@ export default function App() {
   }, [selectedRegions]);
 
   const handleProvinceChange = (value: string) => {
+    if (!data) return;
     if (value) {
       const province = data.provinces.find((p) => p.id === parseInt(value));
       if (province) {
@@ -138,6 +175,7 @@ export default function App() {
   };
 
   const handleRegencyChange = (value: string) => {
+    if (!data) return;
     if (value && selectedProvinceObj) {
       const regency = data.regencies.find((r) => r.id === parseInt(value));
       if (regency) {
@@ -152,6 +190,7 @@ export default function App() {
   };
 
   const handleDistrictChange = (value: string) => {
+    if (!data) return;
     if (value && selectedProvinceObj && selectedRegencyObj) {
       const district = data.districts.find((d) => d.id === parseInt(value));
       if (district) {
@@ -173,6 +212,35 @@ export default function App() {
     localStorage.removeItem(STORAGE_KEY);
     navigate('/', { replace: true });
   };
+
+  // Loading state
+  if (loading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <div className="mb-4 inline-block h-12 w-12 animate-spin rounded-full border-4 border-gray-300 border-t-blue-600"></div>
+          <p className="text-gray-600">Loading data...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Error state
+  if (error || !data) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <p className="mb-4 text-red-600">{error || 'Failed to load data'}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="rounded-2xl bg-blue-500 px-6 py-3 text-white hover:bg-blue-600"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-gray-50">
